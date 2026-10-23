@@ -1,0 +1,30 @@
+name: Build VLC True Portable
+on:
+  workflow_dispatch:
+    inputs:
+      vlc_version:
+        description: "Official VLC 3.0.x version (must have a win64 7z archive)"
+        type: string
+        required: true
+        default: '3.0.24'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    env:
+      VLC_VERSION: ${{ inputs.vlc_version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Download official VLC and build portable package
+        shell: pwsh
+        run: ./scripts/package.ps1
+      - name: Upload portable ZIP only
+        uses: actions/upload-artifact@v4
+        with:
+          name: VLCPortable-v${{ inputs.vlc_version }}-win64
+          path: out/VLCPortable-v${{ inputs.vlc_version }}-win64.zip
+          if-no-files-found: error
+          retention-days: 1
