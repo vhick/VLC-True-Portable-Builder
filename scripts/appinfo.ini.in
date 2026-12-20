@@ -1,0 +1,27 @@
+[Format]
+Type=PortableApps.comFormat
+Version=3.9
+
+[Details]
+Name=VLC Media Player Portable (VL)
+AppID=VLCPortable.vl
+Publisher=VideoLAN & VLC Portable Builder
+Homepage=https://www.videolan.org/vlc/
+Category=Music & Video
+Description=VLC media player - launcher uses native portable profile stored in Data
+Language=Multilingual
+Trademarks=VLC and VideoLAN are trademarks of VideoLAN
+
+[License]
+Shareable=true
+OpenSource=true
+Freeware=true
+CommercialUse=true
+
+[Version]
+PackageVersion={version}.0
+DisplayVersion={version}
+
+[Control]
+Icons=1
+Start=VLCPortable.exe

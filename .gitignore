@@ -3,3 +3,6 @@
 /launcher/vlc.ico
 *.obj
 *.res
+/dist/
+/.shared/
+__pycache__/

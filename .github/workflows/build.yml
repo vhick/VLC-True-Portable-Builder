@@ -3,28 +3,142 @@ on:
   workflow_dispatch:
     inputs:
       vlc_version:
-        description: "Official VLC 3.0.x version (must have a win64 7z archive)"
+        description: VideoLAN VLC version with a Windows x64 7z archive
         type: string
         required: true
         default: '3.0.24'
+      installer_engine:
+        description: Installer to include alongside the portable ZIP
+        type: choice
+        options: [custom-nsis, official, both, zip-only]
+        default: custom-nsis
+        required: true
+      publish:
+        description: Publish these files as a GitHub Release
+        type: boolean
+        default: false
+
 permissions:
   contents: read
+
 jobs:
   build:
-    runs-on: windows-2022
-    timeout-minutes: 40
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
     env:
       VLC_VERSION: ${{ inputs.vlc_version }}
+      ENGINE: ${{ inputs.installer_engine }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run packaging tests
+        run: python -m unittest discover -s tests -v
       - uses: ilammy/msvc-dev-cmd@v1
-      - name: Download official VLC and build portable package
-        shell: pwsh
+        with:
+          arch: x64
+      - name: Download verified VLC, build the launcher and check the ZIP
         run: ./scripts/package.ps1
-      - name: Upload portable ZIP only
+      - name: Check launcher storage on a disposable profile
+        run: ./scripts/test-launcher.ps1
+      - name: Fetch vhick/Portable-Package-Builder@v1.1.1
+        if: inputs.installer_engine != 'zip-only'
+        uses: actions/checkout@v4
+        with:
+          repository: vhick/Portable-Package-Builder
+          ref: refs/tags/v1.1.1
+          path: .shared/packager
+          persist-credentials: false
+      - name: Check packager revision and prepare a short installer path
+        if: inputs.installer_engine != 'zip-only'
+        id: workspace
+        run: |
+          $commit = git -C .shared/packager rev-parse HEAD
+          if ($commit -ne '8bb85bdd4c9f6a75920d626b99a67d77539b509a') {
+            throw "Unexpected Portable Package Builder v1.1.1 commit $commit"
+          }
+          $dir = Join-Path $env:RUNNER_TEMP ('vlc-' + [IO.Path]::GetRandomFileName())
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          "dir=$dir" >> $env:GITHUB_OUTPUT
+      - name: Create requested installers
+        if: inputs.installer_engine != 'zip-only'
+        id: pack
+        uses: ./.shared/packager
+        with:
+          source-dir: out/VLCPortable.vl
+          output-dir: ${{ steps.workspace.outputs.dir }}
+          engine: ${{ inputs.installer_engine }}
+          running-exe: App\VLC\vlc.exe
+          package-revision: b1r2
+      - name: Verify package identity and checksums
+        env:
+          PACKAGE_ID: ${{ steps.pack.outputs.app-id }}
+          PACKAGE_VERSION: ${{ steps.pack.outputs.app-version }}
+          CUSTOM_FILE: ${{ steps.pack.outputs.custom-installer-file }}
+          CUSTOM_SHA: ${{ steps.pack.outputs.custom-installer-sha256 }}
+          OFFICIAL_FILE: ${{ steps.pack.outputs.official-installer-file }}
+          OFFICIAL_SHA: ${{ steps.pack.outputs.official-installer-sha256 }}
+        run: python scripts/bundle.py collect
+      - name: Save ready-to-use packages
         uses: actions/upload-artifact@v4
         with:
-          name: VLCPortable-v${{ inputs.vlc_version }}-win64
-          path: out/VLCPortable-v${{ inputs.vlc_version }}-win64.zip
+          name: VLCPortable.vl-v${{ inputs.vlc_version }}-win64-b1r2-${{ inputs.installer_engine }}
+          path: dist/*
           if-no-files-found: error
-          retention-days: 1
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    if: inputs.publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: portable-vlc-v${{ inputs.vlc_version }}-b1r2-${{ inputs.installer_engine }}-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Fetch vhick/portable-release-publisher@v1.1.1
+        uses: actions/checkout@v4
+        with:
+          repository: vhick/portable-release-publisher
+          ref: refs/tags/v1.1.1
+          path: .shared/publisher
+          persist-credentials: false
+      - name: Check publisher revision
+        run: |
+          commit=$(git -C .shared/publisher rev-parse HEAD)
+          test "$commit" = cb64f86ac2d8c67506db5832de07f9ff58cbeaeb || {
+            echo "Unexpected Portable Release Publisher v1.1.1 commit $commit"
+            exit 1
+          }
+      - uses: actions/download-artifact@v4
+        with:
+          name: VLCPortable.vl-v${{ inputs.vlc_version }}-win64-b1r2-${{ inputs.installer_engine }}
+          path: dist
+      - name: Verify downloaded files
+        working-directory: dist
+        run: sha256sum --check --strict SHA256SUMS.txt
+      - name: Preview release
+        uses: ./.shared/publisher
+        with:
+          files: 'dist/*.zip;dist/*.paf.exe'
+          tag: ${{ env.RELEASE_TAG }}
+          tag-prefix: portable-vlc-
+          prune: 'false'
+          dry-run: 'true'
+      - name: Publish verified packages
+        uses: ./.shared/publisher
+        with:
+          files: 'dist/*.zip;dist/*.paf.exe'
+          tag: ${{ env.RELEASE_TAG }}
+          release-title: VLC Media Player Portable (VL) ${{ inputs.vlc_version }} x64 - b1r2 - ${{ inputs.installer_engine }}
+          tag-prefix: portable-vlc-
+          prune: 'false'
+          dry-run: 'false'

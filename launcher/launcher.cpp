@@ -155,6 +155,17 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,LPWSTR,int) {
             else logline(log,L"Portable profile returned to Data\\VLC");
         } else logline(log,L"WARNING: Data\\VLC unexpectedly exists; portable profile left in App for safety.");
     }
+    // A recursive installer upgrade must not encounter a live link to the profile.
+    // Only remove the junction itself, after checking the marker and its target.
+    if(!fallback && pathExists(marker)) {
+        const DWORD attr = GetFileAttributesW(link.c_str());
+        if(attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT)
+           && fs::equivalent(link,profile,ec) && RemoveDirectoryW(link.c_str())) {
+            fs::remove(marker,ec);
+        } else {
+            logline(log,L"WARNING: check App\\VLC\\portable before upgrading.");
+        }
+    }
     auto after=inspectHost();
     for(auto& p:after) if(!before.count(p)) {
         logline(log,L"NEW HOST TRACE: "+p);
